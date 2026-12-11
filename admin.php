@@ -1,5 +1,5 @@
 <?php
-// Panneau d'administration (URL : /admin via .htaccess) : connexion, effectifs, listing, vue par équipe, exports CSV.
+// Panneau d'administration (URL : /admin via .htaccess) : connexion, effectifs, listing, vue par session, exports CSV.
 session_start();
 $cfg = require __DIR__ . '/config.php';
 require __DIR__ . '/lib/form.php';
@@ -53,13 +53,13 @@ if (!$logged) {
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<?php skylon_head($cfg, 'Administration — ' . $cfg['site_title'], true); ?>
+<?php skylon_head($cfg, 'Board — ' . $cfg['site_title'], true); ?>
 </head>
 <body class="page-admin">
 <?php skylon_header($cfg); ?>
 <main class="merci">
   <div class="panel panel--form panel--login">
-    <h1 class="panel__title">Administration</h1>
+    <h1 class="panel__title">Board</h1>
     <?php if ($loginError): ?><p class="alert" role="alert"><?= $e($loginError) ?></p><?php endif; ?>
     <form method="post" action="admin" class="form form--login">
       <input type="hidden" name="csrf" value="<?= $e($_SESSION['admin_csrf']) ?>">
@@ -85,68 +85,75 @@ if (!$logged) {
 }
 
 // --- Données ---------------------------------------------------------------
-$capacity = (int)$cfg['team_capacity'];
-$rows     = skylon_rows($cfg['storage']);          // inscriptions (col 9 = équipe)
-$attente  = skylon_rows($cfg['storage_waitlist']); // liste d'attente
-$counts   = skylon_count_rows($cfg, $rows);
-$total    = count($rows);
-$byTeam   = array_fill_keys($cfg['teams'], []);
+$capacity  = (int)$cfg['session_capacity'];
+$caps      = [];
+foreach (array_keys($cfg['sessions']) as $id) {
+    $caps[$id] = skylon_capacity($cfg, $id);
+}
+$rows      = skylon_rows($cfg['storage']);
+$counts    = skylon_count_rows($cfg, $rows);
+$total     = count($rows);
+$bySession = array_fill_keys(array_keys($cfg['sessions']), []);
 foreach ($rows as $r) {
-    if (isset($byTeam[$r[9]])) {
-        $byTeam[$r[9]][] = $r;
+    if (isset($bySession[$r[SKYLON_COL_SESSION]])) {
+        $bySession[$r[SKYLON_COL_SESSION]][] = $r;
     }
 }
+// Libellé lisible de la session dans les tableaux et exports.
+$withLabel = static function (array $data) use ($cfg): array {
+    return array_map(static function (array $r) use ($cfg) {
+        $r[SKYLON_COL_SESSION] = skylon_session_label($cfg, (string)$r[SKYLON_COL_SESSION]);
+        return $r;
+    }, $data);
+};
 
 // --- Exports CSV -----------------------------------------------------------
 $export = (string)($_GET['export'] ?? '');
 if ($export !== '') {
-    $team = (string)($_GET['equipe'] ?? '');
+    $sid = (string)($_GET['session'] ?? '');
     if ($export === 'inscriptions') {
         $data = $rows; $name = 'inscriptions';
-    } elseif ($export === 'attente') {
-        $data = $attente; $name = 'liste-attente';
-    } elseif ($export === 'equipe' && isset($byTeam[$team])) {
-        $data = $byTeam[$team]; $name = 'equipe-' . preg_replace('/[^a-z0-9]+/i', '-', iconv('UTF-8', 'ASCII//TRANSLIT', $team));
-    } elseif ($export === 'tout') {
-        $data = array_merge($rows, $attente); $name = 'inscriptions-et-attente';
+    } elseif ($export === 'session' && isset($bySession[$sid])) {
+        $data = $bySession[$sid]; $name = 'session-' . $sid;
     } else {
         http_response_code(404);
         exit('Export inconnu.');
     }
     header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="skylon-quest-' . strtolower(trim($name, '-')) . '-' . date('Y-m-d') . '.csv"');
+    header('Content-Disposition: attachment; filename="skylon-after-run-' . strtolower(trim($name, '-')) . '-' . date('Y-m-d') . '.csv"');
     $out = fopen('php://output', 'w');
     fwrite($out, "\xEF\xBB\xBF"); // BOM pour Excel
-    fputcsv($out, SKYLON_CSV_HEADER, ';');
-    foreach ($data as $r) {
-        fputcsv($out, $r, ';');
+    fputcsv($out, SKYLON_CSV_HEADER, ';', '"', '\\');
+    foreach ($withLabel($data) as $r) {
+        fputcsv($out, $r, ';', '"', '\\');
     }
     fclose($out);
     exit;
 }
 
 // --- Vues ------------------------------------------------------------------
-$vue = (string)($_GET['vue'] ?? 'equipes');
-if (!in_array($vue, ['equipes', 'liste', 'attente'], true)) {
-    $vue = 'equipes';
+$vue = (string)($_GET['vue'] ?? 'sessions');
+if (!in_array($vue, ['sessions', 'liste'], true)) {
+    $vue = 'sessions';
 }
-$labels = ['Date', 'Nom', 'Prénom', 'Âge', 'Taille', 'PMR', 'Adresse', 'Email', 'Statut', 'Équipe'];
+$labels = ['Date', 'Nom', 'Prénom', 'Naissance', 'Adresse', 'Email', 'Session'];
 
-$table = static function (array $data, bool $withTeam = true) use ($e, $labels): void {
+$table = static function (array $data, bool $withSession = true) use ($e, $labels, $withLabel): void {
     if (!$data) {
         echo '<p class="admin__empty">Aucune inscription pour le moment.</p>';
         return;
     }
+    $last = count($labels) - 1;
     echo '<div class="table-wrap"><table class="table"><thead><tr><th>#</th>';
     foreach ($labels as $i => $l) {
-        if ($i === 9 && !$withTeam) continue;
+        if ($i === $last && !$withSession) continue;
         echo '<th>' . $e($l) . '</th>';
     }
     echo '</tr></thead><tbody>';
-    foreach ($data as $n => $r) {
+    foreach ($withLabel($data) as $n => $r) {
         echo '<tr><td>' . ($n + 1) . '</td>';
         foreach ($r as $i => $c) {
-            if ($i > 9 || ($i === 9 && !$withTeam)) continue;
+            if ($i > $last || ($i === $last && !$withSession)) continue;
             echo '<td>' . $e($c) . '</td>';
         }
         echo '</tr>';
@@ -157,7 +164,7 @@ $table = static function (array $data, bool $withTeam = true) use ($e, $labels):
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<?php skylon_head($cfg, 'Administration — ' . $cfg['site_title'], true); ?>
+<?php skylon_head($cfg, 'Board — ' . $cfg['site_title'], true); ?>
 </head>
 <body class="page-admin">
 <?php skylon_header($cfg); ?>
@@ -165,7 +172,7 @@ $table = static function (array $data, bool $withTeam = true) use ($e, $labels):
 <main class="admin">
   <div class="panel panel--admin">
     <div class="admin__top">
-      <h1 class="panel__title">Administration</h1>
+      <h1 class="panel__title">Board</h1>
       <form method="post" action="admin" class="admin__logout">
         <input type="hidden" name="csrf" value="<?= $e($_SESSION['admin_csrf']) ?>">
         <button type="submit" name="logout" value="1" class="btn btn--small">Se déconnecter</button>
@@ -173,52 +180,46 @@ $table = static function (array $data, bool $withTeam = true) use ($e, $labels):
     </div>
 
     <p class="stats__summary">
-      <strong><?= $total ?></strong> inscrit·es sur <?= count($cfg['teams']) * $capacity ?> places ·
-      <strong><?= count($attente) ?></strong> en liste d’attente
+      <strong><?= $total ?></strong> inscrit·es sur <?= array_sum($caps) ?> places
+      (<?= count($cfg['sessions']) ?> sessions de <?= $capacity ?><?= array_sum($caps) > count($caps) * $capacity ? ', + ' . (array_sum($caps) - count($caps) * $capacity) . ' places ajoutées' : '' ?>)
     </p>
 
     <nav class="tabs" aria-label="Vues">
-      <a class="tabs__link<?= $vue === 'equipes' ? ' is-active' : '' ?>" href="admin?vue=equipes">Par équipe</a>
+      <a class="tabs__link<?= $vue === 'sessions' ? ' is-active' : '' ?>" href="admin?vue=sessions">Par session</a>
       <a class="tabs__link<?= $vue === 'liste' ? ' is-active' : '' ?>" href="admin?vue=liste">Listing complet (<?= $total ?>)</a>
-      <a class="tabs__link<?= $vue === 'attente' ? ' is-active' : '' ?>" href="admin?vue=attente">Liste d’attente (<?= count($attente) ?>)</a>
     </nav>
 
     <div class="admin__downloads">
       <span>Télécharger :</span>
-      <a class="btn btn--small" href="admin?export=inscriptions" download>Inscriptions (CSV)</a>
-      <a class="btn btn--small" href="admin?export=attente" download>Liste d’attente (CSV)</a>
-      <a class="btn btn--small" href="admin?export=tout" download>Tout (CSV)</a>
+      <a class="btn btn--small" href="admin?export=inscriptions" download>Toutes les inscriptions (CSV)</a>
     </div>
 
-    <?php if ($vue === 'equipes'): ?>
+    <?php if ($vue === 'sessions'): ?>
       <ul class="teams teams--large">
-        <?php foreach ($cfg['teams'] as $t): $n = $counts[$t]; ?>
-          <li class="teams__item<?= $n >= $capacity ? ' is-full' : '' ?>">
-            <a class="teams__name" href="#equipe-<?= $e(md5($t)) ?>"><?= $e($t) ?></a>
-            <span class="teams__bar"><span style="width: <?= (int)round(100 * min($n, $capacity) / $capacity) ?>%"></span></span>
-            <span class="teams__count"><?= $n ?>/<?= $capacity ?></span>
+        <?php foreach ($cfg['sessions'] as $id => $s): $n = $counts[$id]; $cap = $caps[$id]; ?>
+          <li class="teams__item<?= $n >= $cap ? ' is-full' : '' ?>">
+            <a class="teams__name" href="#session-<?= $e($id) ?>"><?= $e(skylon_session_label($cfg, $id)) ?></a>
+            <span class="teams__bar"><span style="width: <?= (int)round(100 * min($n, $cap) / $cap) ?>%"></span></span>
+            <span class="teams__count"><?= $n ?>/<?= $cap ?></span>
           </li>
         <?php endforeach; ?>
       </ul>
 
-      <?php foreach ($cfg['teams'] as $t): $n = $counts[$t]; ?>
-        <section class="team" id="equipe-<?= $e(md5($t)) ?>">
+      <?php foreach ($cfg['sessions'] as $id => $s): $n = $counts[$id]; $cap = $caps[$id]; ?>
+        <section class="team" id="session-<?= $e($id) ?>">
           <div class="team__head">
-            <h2 class="team__title"><?= $e($t) ?> <span class="team__count"><?= $n ?>/<?= $capacity ?><?= $n >= $capacity ? ' · complète' : '' ?></span></h2>
-            <?php if ($n): ?><a class="btn btn--small" href="admin?export=equipe&equipe=<?= urlencode($t) ?>" download>CSV de l’équipe</a><?php endif; ?>
+            <h2 class="team__title"><?= $e(skylon_session_label($cfg, $id)) ?> <span class="team__count"><?= $n ?>/<?= $cap ?><?= $n >= $cap ? ' · sold out' : '' ?></span></h2>
+            <?php if ($n): ?><a class="btn btn--small" href="admin?export=session&session=<?= urlencode($id) ?>" download>CSV de la session</a><?php endif; ?>
           </div>
-          <?php $table($byTeam[$t], false); ?>
+          <?php $table($bySession[$id], false); ?>
         </section>
       <?php endforeach; ?>
 
-    <?php elseif ($vue === 'liste'): ?>
-      <?php $table($rows, true); ?>
-
     <?php else: ?>
-      <?php $table($attente, false); ?>
+      <?php $table($rows, true); ?>
     <?php endif; ?>
 
-    <p class="stats__files">Fichiers : <code>data/inscriptions.csv</code> · <code>data/liste-attente.csv</code> (séparateur <code>;</code>, UTF-8)</p>
+    <p class="stats__files">Fichiers : <code>data/after-run.csv</code> (séparateur <code>;</code>, UTF-8)</p>
   </div>
 </main>
 
