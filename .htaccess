@@ -11,6 +11,8 @@ Options -Indexes -MultiViews
   RewriteRule ^(inscription|admin|conditions)$ $1.php [L,QSA]
 </IfModule>
 AddType image/webp .webp
+AddType font/otf .otf
+AddType application/manifest+json .webmanifest
 # Cache : les pages PHP ne sont jamais mises en cache (no-store côté PHP).
 # CSS et JS sont appelés avec ?v=<date de modification> (skylon_asset) : nouvelle URL à chaque modif.
 # Images et vidéos : le navigateur revérifie à chaque visite (réponse 304 légère si rien n'a changé),

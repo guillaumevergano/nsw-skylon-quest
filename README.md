@@ -1,54 +1,60 @@
-# Skylon Quest — landing Eight Lines x NSW
+# Skylon After Run — landing Eight Lines x NSW
 
-Landing d'inscription à la chasse au trésor Skylon Quest (lancement Nike Skylon 11), conforme aux maquettes « LANDING PAGE » (16:9 et 9:16).
+Landing d'inscription au Skylon After Run (« Not a run. Just music. », lancement Nike Skylon 11), conforme à la maquette Figma SKYLON-FYT_DESIGN (desktop 1512 et iPhone 402).
 
 ## Lancer en local
 MAMP → `http://localhost:8888/nsw-skylon-quest/` (PHP ≥ 8.0).
 
 ## Mise en ligne
-Serveur `bltzr@bb0084.aquaray.com`, dossier `web/skylon-quest/` → https://bltzr.fr/skylon-quest/
+https://skylonfindyourtempo.com (www redirige vers l'apex). VPS partagé `root@217.15.170.29` : ne toucher qu'aux fichiers de ce projet.
+- Projet Docker `/opt/skylon-after-run` (conteneur `skylon_web`, PHP 8.3 + Apache, publié sur `127.0.0.1:8096` uniquement).
+- HTTPS et domaine : `/etc/caddy/conf.d/skylon-after-run.caddy` (Caddy de l'hôte, certificat Let's Encrypt automatique). Après modification : `caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy`.
+- Déployer le code :
 ```
-rsync -az --delete --exclude .git --exclude .DS_Store --exclude 'data/*.csv' ./ bltzr@bb0084.aquaray.com:web/skylon-quest/
+rsync -az --no-o --no-g --delete --exclude .git --exclude .DS_Store --exclude README.md --exclude 'data/*.csv' ./ root@217.15.170.29:/opt/skylon-after-run/app/
+ssh root@217.15.170.29 'chown www-data:www-data /opt/skylon-after-run/app/data && chmod 750 /opt/skylon-after-run/app/data'
 ```
-(`--exclude 'data/*.csv'` préserve les inscriptions déjà enregistrées sur le serveur.)
+(`--exclude 'data/*.csv'` préserve les inscriptions. Le dossier `data` doit rester accessible en écriture à www-data.)
+- Inscriptions : `/opt/skylon-after-run/app/data/after-run.csv` sur le VPS.
 
 ## Pages
-1. `index.php` — Welcome (logo, partenaires, WELCOME, chevron vers le formulaire)
-2. `/inscription` (fichier `inscription.php`) — chaussure + texte de présentation + formulaire. L'envoi se fait en AJAX (fetch) : la vue « merci » remplace le formulaire sans recharger la page, pendant que la pluie de baskets continue. Les erreurs serveur s'affichent sous les champs.
-3. `merci.php` — confirmation, utilisée seulement en repli (JavaScript désactivé ou échec réseau)
-4. `/conditions` (fichier `conditions.php`) — conditions d'utilisation, texte par défaut à faire valider (participation, dotation, droit à l'image, RGPD)
+1. `index.php` — accueil (logo, chaussure, « Not a run. Just music. », lien vers le formulaire)
+2. `/inscription` (fichier `inscription.php`) — chaussure + formulaire (nom, prénom, date de naissance, adresse, e-mail, session, CGU). Envoi en AJAX : la vue « merci » remplace le formulaire sans recharger la page, pendant la pluie de baskets.
+3. `merci.php` — confirmation (repli sans JavaScript) ; rappelle la session choisie et l'adresse.
+4. `/conditions` (fichier `conditions.php`) — conditions d'utilisation
 5. `/admin` (fichier `admin.php`) — panneau d'administration protégé par identifiant + mot de passe
 Les URL `/inscription`, `/conditions` et `/admin` sont réécrites par `.htaccess` (`Options -MultiViews` obligatoire).
 
 ## Administration (`/admin`)
-- Identifiants dans `config.php` : `admin_user` (défaut `admin`) et `admin_password_hash` (le mot de passe en clair a été transmis au client). Pour le changer :
+- Identifiants dans `config.php` : `admin_user` et `admin_password_hash`. Pour changer le mot de passe :
   `php -r "echo password_hash('nouveau-mot-de-passe', PASSWORD_DEFAULT);"` puis coller le résultat dans `admin_password_hash`.
-- Vues : par équipe (barres + listing de chaque équipe), listing complet, liste d'attente.
-- Téléchargements CSV (UTF-8 avec BOM, séparateur `;`, lisible dans Excel) : inscriptions, liste d'attente, tout, ou une équipe seule.
-- 10 tentatives de connexion ratées bloquent la session ; déconnexion par bouton.
+- Vues : par session (barres + listing de chaque session) et listing complet.
+- Téléchargements CSV (UTF-8 avec BOM, séparateur `;`) : toutes les inscriptions, ou une session seule.
 
-## Aperçu de la liste d'attente
-`/inscription?simuler=complet` affiche le formulaire comme si toutes les équipes étaient complètes (titre, texte, bouton, plus de choix d'équipe). En mode aperçu, la validation fonctionne mais **rien n'est enregistré**.
-
-## Équipes, plafond et liste d'attente
-- Chaque équipe accepte `team_capacity` inscrit·es (8 par défaut, dans `config.php`).
-- Le sélecteur affiche les places restantes et désactive les équipes complètes.
-- Le plafond est re-vérifié côté serveur sous verrou fichier au moment de l'enregistrement.
-- Quand toutes les équipes sont complètes, le formulaire devient une liste d'attente : plus de choix d'équipe, enregistrement dans `data/liste-attente.csv`.
+## Sessions et sold out
+- Sessions de 20 minutes définies dans `config.php` (`sessions` : heure + libellé). Ne pas changer les clés (`slow-1`…) une fois les inscriptions ouvertes : elles sont enregistrées dans le CSV.
+- `session_capacity` places par session (15), plus les places `extra` éventuelles de la session (ex. `'extra' => 2`). Une session pleine apparaît « sold out » et n'est plus sélectionnable ; le plafond est re-vérifié côté serveur sous verrou fichier.
+- Quand toutes les sessions sont pleines, le formulaire est remplacé par « Sold out. » Pas de liste d'attente.
+- Âge minimum (`age_min`, 18) contrôlé à partir de la date de naissance.
 
 ## Fichiers
 - `lib/form.php` — validation et enregistrement CSV
-- `lib/layout.php` — head, header (logo + NSW + Eight Lines) et footer communs
-- `config.php` — équipes, tailles, statuts, âge min/max, lien CGU
-- `data/inscriptions.csv` — inscriptions, `data/liste-attente.csv` — liste d'attente (séparateur `;`), bloqués côté web par `.htaccess`
+- `lib/layout.php` — head, header (NSW + logo + Eight Lines), vue merci et footer communs
+- `config.php` — sessions, capacité, âge minimum, date et adresse de l'événement, lien CGU
+- `data/after-run.csv` — inscriptions (séparateur `;`), bloqué côté web par `.htaccess`
 - `assets/` — CSS, JS, images WebP, logos SVG
 
 ## Effets
-- Curseur en forme de basket sur tout le site (`assets/img/cursor-shoe.png` et `@2x`, défini dans `assets/css/style.css`).
-- Pluie de baskets au clic sur « Valider » : elle dure environ 5,5 s pendant que la vue merci remplace le formulaire (même page, sans rechargement). Désactivée si l'utilisateur a demandé moins d'animations (`prefers-reduced-motion`).
+- Effets aléatoires (`assets/js/main.js`, section « Vibes ») : salves de micro-vibrations du titre principal avec flou et halo, flou ponctuel du fond, nappes de brouillard qui floutent des zones de la page (accueil et merci seulement, pas sur le formulaire). Leur fréquence suit le tempo de la session choisie : SLOW 90, MID 120, SPEED 150 BPM (`tempo_bpm` dans `config.php`).
+- Curseur en forme de basket sur tout le site (`assets/img/cursor-shoe.png` et `@2x`).
+- Pluie de baskets au clic sur « S'inscrire » (désactivée si `prefers-reduced-motion`).
 
 ## Polices
-La maquette utilise Elevon FourG (Adobe Fonts). Les titres WELCOME et MERCI sont les PNG fournis ; le titre du formulaire et le chevron utilisent Michroma (Google Fonts). Pour Elevon : ajouter le kit Adobe Fonts dans `lib/layout.php` et remplacer `--font-display` dans `assets/css/style.css`.
+- Grands titres : Nike Gravity Wide (`assets/fonts/NikeGravity-Wide.otf`, fichier d'origine non modifié, déclaré en `@font-face` dans `assets/css/style.css`). Licence Dinamo : vérifier que la licence de Nike couvre l'usage web avant la mise en ligne.
+- Textes et formulaire : Roboto (Google Fonts).
+- Logo « Skylon Find your tempo » : `skylon-tempo-nsw.svg` (avec NSW, mobile) et `skylon-tempo-wide.svg` (même fichier recadré sans NSW, desktop).
 
 ## À compléter
-- Le texte des conditions d'utilisation (`conditions.php`) : à relire et valider par l'organisation (adresse de contact, durées, responsable du traitement).
+- Confirmer la licence web de Nike Gravity Wide (voir ci-dessus).
+- Le texte des conditions d'utilisation (`conditions.php`) décrit encore la chasse au trésor Skylon Quest : à remplacer par la décharge de l'After Run.
+- Date exacte et horaires de l'événement (`event_day` dans `config.php`).
